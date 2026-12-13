@@ -231,6 +231,121 @@ public class Main {
             }
         }
         System.out.println("Entropie S: " + entropieS);
+
+        int totalDocumente = documentswords.size(); // |D|
+
+        //  |D_a|
+        Map<Integer, Integer> docFreq = new HashMap<>();
+        for (Map<Integer, Integer> cuvinteDoc : documentswords.values()) {
+            for (int wordId : cuvinteDoc.keySet()) {
+                docFreq.put(wordId, docFreq.getOrDefault(wordId, 0) + 1);
+            }
+        }
+
+        //   IDF(a) = log10(|D| / |D_a|)
+        Map<Integer, Double> idfMap = new HashMap<>();
+        for (Map.Entry<Integer, Integer> entry : docFreq.entrySet()) {
+            int wordId = entry.getKey();
+            int da = entry.getValue();
+            double idf = Math.log10((double) totalDocumente / da);
+            idfMap.put(wordId, idf);
+        }
+
+        //  TF_nominal(d, a) * IDF(a)
+        Map<Integer, Map<Integer, Double>> tfidfDocuments = new HashMap<>();
+
+        for (Map.Entry<Integer, Map<Integer, Integer>> docEntry : documentswords.entrySet()) {
+            int docId = docEntry.getKey();
+            Map<Integer, Integer> cuvinteDoc = docEntry.getValue();
+
+            int maxFreq = 0;
+            for (int freq : cuvinteDoc.values()) {
+                if (freq > maxFreq) {
+                    maxFreq = freq;
+                }
+            }
+
+            Map<Integer, Double> vectorNormalizat = new HashMap<>();
+            if (maxFreq > 0) {
+                for (Map.Entry<Integer, Integer> cuv : cuvinteDoc.entrySet()) {
+                    int wordId = cuv.getKey();
+                    int freq = cuv.getValue();
+
+                    double tfNominal = (double) freq / maxFreq;
+                    double tfidf = tfNominal * idfMap.getOrDefault(wordId, 0.0);
+                    vectorNormalizat.put(wordId, tfidf);
+                }
+            }
+            tfidfDocuments.put(docId, vectorNormalizat);
+        }
+
+        Path caleInterogari = Path.of("src/Interogari de test pentru setul cu 7083 documente.txt");
+        if (!Files.exists(caleInterogari)) {
+            caleInterogari = Path.of("Interogari de test pentru setul cu 7083 documente.txt");
+        }
+
+        if (Files.exists(caleInterogari)) {
+            List<String> interogari = Files.readAllLines(caleInterogari);
+
+            try (FileWriter rezultatInterogariWriter = new FileWriter("rezultate_interogari.txt")) {
+                int nrInterogare = 1;
+
+                for (String interogare : interogari) {
+                    if (interogare.trim().isEmpty()) {
+                        continue;
+                    }
+
+
+                    Map<Integer, Integer> queryRawFreq = preproceseazaInterogare(interogare, stopwords, stemmer, dictionarGlobal);
+                    Map<Integer, Double> queryVector = new HashMap<>();
+
+                    int maxFreq = 0;
+                    for (int freq : queryRawFreq.values()) {
+                        if (freq > maxFreq) {
+                            maxFreq = freq;
+                        }
+                    }
+
+                    if (maxFreq > 0) {
+                        for (Map.Entry<Integer, Integer> cuv : queryRawFreq.entrySet()) {
+                            int wordId = cuv.getKey();
+                            int freq = cuv.getValue();
+                            double tfNominal = (double) freq / maxFreq;
+                            double tfidf = tfNominal * idfMap.getOrDefault(wordId, 0.0);
+                            queryVector.put(wordId, tfidf);
+                        }
+                    }
+
+
+                    List<Map.Entry<Integer,Double>> rezultate = new ArrayList<>();
+                    for (Map.Entry<Integer, Map<Integer, Double>> docEntry : tfidfDocuments.entrySet()) {
+                        int docId = docEntry.getKey();
+                        double distanta = calculDistantaEuclidiana(docEntry.getValue(), queryVector);
+                        rezultate.add(new AbstractMap.SimpleEntry<>(docId, distanta));
+                    }
+
+                    rezultate.sort(Map.Entry.comparingByValue());
+
+                    String header = "\n=== Interogarea " + nrInterogare + ": \"" + interogare.trim() + "\" ===\n";
+                    System.out.print(header);
+                    rezultatInterogariWriter.write(header);
+
+                    int limita = Math.min(5, rezultate.size());
+                    for (int k = 0; k < limita; k++) {
+                        Map.Entry<Integer, Double> rez = rezultate.get(k);
+                        String linieRez = String.format("  %d. %dNEWS.XML -> Distanță Euclidiană: %.4f (Clase: %s)%n",
+                                (k + 1), rez.getKey(), rez.getValue(), docClasses.get(rez.getKey()));
+                        System.out.print(linieRez);
+                        rezultatInterogariWriter.write(linieRez);
+                    }
+
+                    nrInterogare++;
+                }
+            }
+            System.out.println("\nRezultatele interogărilor au fost salvate și în 'rezultate_interogari.txt'.");
+        } else {
+            System.out.println("Nu s-a găsit fișierul cu interogări la calea: " + caleInterogari.toAbsolutePath());
+        }
     }
 
     private static void proceseazaTag(Document doc, String tagName, Set<String> stopwords, PorterStemmer stemmer, Map<String, Integer> dictionarGlobal, HashMap<Integer, Integer> words, FileWriter myWriter, int idStart) throws IOException {
@@ -256,6 +371,44 @@ public class Main {
                 }
             }
         }
+    }
+
+    private static Map<Integer, Integer> preproceseazaInterogare(String text, Set<String> stopwords, PorterStemmer stemmer, Map<String, Integer> dictionarGlobal) {
+        Map<Integer, Integer> queryWords = new HashMap<>();
+        String continut = text.toLowerCase().replaceAll("\\p{Punct}+", " ").replaceAll("\\p{javaDigit}+", " ");
+        String[] cuvinte = continut.split("\\s+");
+
+        for (String cuvant : cuvinte) {
+            if (!cuvant.isEmpty() && !stopwords.contains(cuvant) && cuvant.length() > 2) {
+                String cuvantStem = stemmer.stemWord(cuvant);
+                if (cuvantStem.length() > 2 && dictionarGlobal.containsKey(cuvantStem)) {
+                    int wordId = dictionarGlobal.get(cuvantStem);
+                    queryWords.put(wordId, queryWords.getOrDefault(wordId, 0) + 1);
+                }
+            }
+        }
+        return queryWords;
+    }
+
+    private static double calculDistantaEuclidiana(Map<Integer, Double> vecDoc, Map<Integer, Double> vecQuery) {
+        double sumaPatrate = 0.0;
+
+        for (Map.Entry<Integer, Double> entry : vecDoc.entrySet()) {
+            int wordId = entry.getKey();
+            double valDoc = entry.getValue();
+            double valQuery = vecQuery.getOrDefault(wordId, 0.0);
+            sumaPatrate += Math.pow(valDoc - valQuery, 2);
+        }
+
+        for (Map.Entry<Integer, Double> entry : vecQuery.entrySet()) {
+            int wordId = entry.getKey();
+            if (!vecDoc.containsKey(wordId)) {
+                double valQuery = entry.getValue();
+                sumaPatrate += Math.pow(valQuery, 2);
+            }
+        }
+
+        return Math.sqrt(sumaPatrate);
     }
 
     private static List<String> extrageClasa(Document doc) {
